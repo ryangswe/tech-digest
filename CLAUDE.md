@@ -81,7 +81,8 @@ and writes `digest/YYYY-MM-DD.md`; a GitHub Action delivers it as an issue. The 
   session. Don't let a conversation be the only place work's state lives.
 - Weekly, at a handoff, or when `.claude/worktrees/` piles up: run `/gc` (the `gc` skill) to remove
   worktrees and branches whose work is already in the default branch.
-- For lookups, use the `Explore` agent (cheap, read-only) rather than reading large files yourself.
+- Use the `Explore` agent (cheap, read-only) for searches that would mean reading across many files,
+  or to fetch one section of a file too large to read whole. Read a file yourself when you know which one you need.
 
 <!-- Workflow kit (light). `workflow-kit sync` updates the managed files under .claude/; this file
 is the repository's own. -->
