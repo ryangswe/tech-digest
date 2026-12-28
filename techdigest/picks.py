@@ -37,7 +37,7 @@ def text_errors(where: str, field: str, value) -> list[str]:
     errs = []
     if URL_RE.search(value):
         errs.append(f"{where}.{field}: contains a URL or link; links come from the source data")
-    if "<" in value or "\n" in value:
+    if "<" in value or "\n" in value or "\r" in value:
         errs.append(f"{where}.{field}: no HTML and no line breaks")
     if value.lstrip().startswith(("#", "-", "* ", ">")):
         errs.append(f"{where}.{field}: plain prose only, no Markdown block syntax")
