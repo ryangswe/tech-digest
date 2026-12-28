@@ -40,22 +40,50 @@ def cmd_fetch(args) -> int:
 
 
 def cmd_render(args) -> int:
+    from .cards import load_projects
     from .render import RenderError, build_digest, load_json, write_digest
     cands = load_json(Path(args.candidates))
     report = load_json(Path(args.report)) if Path(args.report).exists() else {}
+    dig_items = []
+    if args.dig and args.dig != os.devnull:
+        dig_path = Path(args.dig)
+        if dig_path.exists():
+            if not dig_path.is_file():
+                print(f"{args.dig}: must be a regular file", file=sys.stderr)
+                return 2
+            try:
+                dig_items = load_json(dig_path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+                print(f"{args.dig}: invalid JSON ({e})", file=sys.stderr)
+                return 2
     try:
         picks = load_json(Path(args.picks))
     except json.JSONDecodeError as e:
         print(f"{args.picks}: invalid JSON at line {e.lineno}: {e.msg}", file=sys.stderr)
         return 2
-    cards = load_json(Path(args.cards)) if Path(args.cards).exists() else []
+    cards = []
+    if not args.no_cards and args.cards and args.cards != os.devnull:
+        cards_path = Path(args.cards)
+        if cards_path.exists():
+            if not cards_path.is_file():
+                print(f"{args.cards}: must be a regular file", file=sys.stderr)
+                return 2
+            try:
+                cards = load_json(cards_path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+                print(f"{args.cards}: invalid JSON ({e})", file=sys.stderr)
+                return 2
+    projects = load_projects(Path(args.profile)) if args.profile and Path(args.profile).is_file() else None
     try:
-        digest = build_digest(picks, cands, report, ranker=args.ranker, cards=cards)
+        digest = build_digest(picks, cands, report, ranker=args.ranker, cards=cards,
+                              dig_items=dig_items, projects=projects)
     except RenderError as e:
-        print(f"{args.picks} was refused ({len(e.errors)} problem(s)):", file=sys.stderr)
+        wrong = args.cards if e.about == "cards" else args.picks
+        print(f"{wrong} was refused ({len(e.errors)} problem(s)):", file=sys.stderr)
         for err in e.errors:
             print(f"  - {err}", file=sys.stderr)
-        print("Fix the picks file and run render again.", file=sys.stderr)
+        print("The picks are fine. Run render again with --no-cards." if e.about == "cards" else
+              "Fix the picks file and run render again.", file=sys.stderr)
         return 2
     j, m = write_digest(digest, Path(args.out))
     print(f"wrote {m} and {j}")
@@ -111,11 +139,16 @@ def cmd_read(args) -> int:
 def cmd_cards(args) -> int:
     from .cards import load_projects, validate_dir
     from .state import write_json
+    out_path = Path(args.out)
+    if out_path.is_dir() and not out_path.is_symlink():
+        print(f"{args.out}: is a directory, not a file; nothing was changed", file=sys.stderr)
+        return 2
+    out_path.unlink(missing_ok=True)
     items = json.loads((Path(args.reads) / "items.json").read_text(encoding="utf-8"))
     valid, errors = validate_dir(Path(args.cards_dir), items, load_projects(Path(args.profile)))
     for c in valid:
         c["asked"] = bool(items[c["id"]].get("asked"))
-    write_json(Path(args.out), valid)
+    write_json(out_path, valid)
     missing = sorted(set(items) - {c["id"] for c in valid} - set(errors))
     print(f"{len(valid)} valid card(s) -> {args.out}")
     if missing:
@@ -327,9 +360,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--picks", default="build/picks.json")
     s.add_argument("--candidates", default="build/candidates.json")
     s.add_argument("--report", default="build/fetch-report.json")
+    s.add_argument("--dig", default="build/dig.json", help="🔍 dig requests (optional)")
+    s.add_argument("--profile", default="profile.md", help="profile.md for validating card fits (optional)")
     s.add_argument("--out", default="digest")
     s.add_argument("--ranker", default="claude", choices=["claude", "keywords"])
     s.add_argument("--cards", default="build/cards.json", help="validated cards (optional)")
+    s.add_argument("--no-cards", action="store_true", help="skip cards even if build/cards.json exists")
     s.set_defaults(func=cmd_render)
 
     s = sub.add_parser("read", help="fetch full text of candidates into build/reads/ (for the reader subagent)")

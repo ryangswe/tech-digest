@@ -337,7 +337,12 @@ def _item_id(tweet_id: str) -> str:
 
 def _primary_link(urls: list[str]) -> str | None:
     for u in urls:
-        host = (urlsplit(u).hostname or "").lower().removeprefix("www.")
+        if not isinstance(u, str):
+            continue
+        parts = urlsplit(u.strip())
+        if parts.scheme not in ("http", "https"):
+            continue
+        host = (parts.hostname or "").lower().removeprefix("www.")
         if host and host not in X_HOSTS:
             return clean_url(u)
     return None
@@ -433,26 +438,36 @@ def make_batches(root: Path = Path("backlog"), size: int = 40) -> list[Path]:
 # --- Triage output --------------------------------------------------------------------------
 
 def validate_triage(path: Path, batch_ids: list[str], projects: list[str]) -> list[str]:
-    """Errors in one backlog/triage/batch-NNN.json. Every batch id needs exactly one verdict."""
+    """Errors in one backlog/triage/batch-NNN.json. Every batch id needs exactly one verdict.
+
+    The session with the shell reads these messages, so they never repeat anything the subagent
+    wrote: only ids from the batch itself, field names and rules.
+    """
+    p = Path(path)
+    if p.is_symlink() or not p.is_file():
+        return [f"{p.name}: must be a regular file"]
     try:
-        rows = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError) as e:
-        return [f"{Path(path).name}: {e}"]
+        rows = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        return [f"{p.name}: invalid JSON at line {e.lineno}"]
+    except (OSError, UnicodeDecodeError):
+        return [f"{p.name}: could not be read as UTF-8 JSON"]
     if not isinstance(rows, list):
-        return [f"{Path(path).name}: must be a JSON list"]
+        return [f"{p.name}: must be a JSON list"]
     errs = []
     seen = set()
-    for r in rows:
+    for n, r in enumerate(rows, 1):
         if not isinstance(r, dict):
             errs.append("each entry must be an object")
             continue
         rid = r.get("id")
-        where = f"{rid}"
+        where = rid if rid in batch_ids else f"entry {n}"
         if rid not in batch_ids:
             errs.append(f"{where}: not in this batch")
-        if rid in seen:
-            errs.append(f"{where}: appears twice")
-        seen.add(rid)
+        else:
+            if rid in seen:
+                errs.append(f"{where}: appears twice")
+            seen.add(rid)
         if r.get("verdict") not in VERDICTS:
             errs.append(f"{where}.verdict: one of {list(VERDICTS)}")
         if r.get("topic") not in TOPICS:
@@ -461,8 +476,10 @@ def validate_triage(path: Path, batch_ids: list[str], projects: list[str]) -> li
         if isinstance(r.get("reason"), str) and word_count(r["reason"]) > 25:
             errs.append(f"{where}.reason: at most 25 words")
         sub = r.get("subtopic", "")
-        if sub and (not isinstance(sub, str) or word_count(sub) > 5):
-            errs.append(f"{where}.subtopic: at most 5 words")
+        if sub not in ("", None):
+            errs += text_errors(where, "subtopic", sub)
+            if isinstance(sub, str) and word_count(sub) > 5:
+                errs.append(f"{where}.subtopic: at most 5 words")
         if r.get("verdict") in ("try", "deep-dive"):
             card = r.get("card")
             if not isinstance(card, dict):
@@ -472,7 +489,7 @@ def validate_triage(path: Path, batch_ids: list[str], projects: list[str]) -> li
                                       set(batch_ids), projects)
         extra = set(r) - {"id", "verdict", "topic", "subtopic", "reason", "card"}
         if extra:
-            errs.append(f"{where}: unknown field(s) {sorted(extra)}")
+            errs.append(f"{where}: {len(extra)} unknown field(s)")
     missing = [i for i in batch_ids if i not in seen]
     if missing:
         errs.append(f"no verdict for {len(missing)} id(s): {', '.join(missing[:10])}")
@@ -483,10 +500,24 @@ def validate_all(root: Path = Path("backlog"), profile: Path = Path("profile.md"
     root = Path(root)
     projects = load_projects(profile)
     report = {}
-    for b in sorted((root / "raw/batches").glob("batch-*.json")):
-        ids = json.loads(b.read_text())
+    batches = sorted((root / "raw/batches").glob("batch-*.json"))
+    expected = {b.name for b in batches}
+    for b in batches:
+        ids = json.loads(b.read_text(encoding="utf-8"))
         t = root / "triage" / b.name
-        report[b.name] = validate_triage(t, ids, projects) if t.exists() else ["not triaged yet"]
+        report[b.name] = validate_triage(t, ids, projects) if t.exists() or t.is_symlink() else ["not triaged yet"]
+    triage_dir = root / "triage"
+    if triage_dir.exists() and triage_dir.is_dir():
+        unnamed = 0  # the subagent chose these names, so they are counted, never repeated
+        for extra in sorted(triage_dir.iterdir()):
+            if extra.name in expected or (extra.name == ".DS_Store" and extra.is_file() and not extra.is_symlink()):
+                continue
+            if re.fullmatch(r"batch-[0-9]{3,6}\.json", extra.name):
+                report[extra.name] = ["unexpected file in triage/ with no matching batch in raw/batches/"]
+            else:
+                unnamed += 1
+        if unnamed:
+            report["(other)"] = [f"{unnamed} unexpected file(s) in triage/ whose name is not batch-NNN.json"]
     return report
 
 
@@ -495,7 +526,10 @@ def build_report(root: Path = Path("backlog")) -> tuple[str, list[dict]]:
     root = Path(root)
     items = json.loads((root / "raw/items.json").read_text(encoding="utf-8"))
     rows = []
-    for t in sorted((root / "triage").glob("batch-*.json")):
+    for b in sorted((root / "raw/batches").glob("batch-*.json")):
+        t = root / "triage" / b.name
+        if t.is_symlink() or not t.is_file():
+            raise BacklogError(f"{b.name}: missing or invalid triage file")
         rows += json.loads(t.read_text(encoding="utf-8"))
     by_topic: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -504,21 +538,22 @@ def build_report(root: Path = Path("backlog")) -> tuple[str, list[dict]]:
     L = ["# What's in my bookmarks", "",
          f"{len(rows)} bookmarks triaged: " + ", ".join(f"{verdicts[v]} {v}" for v in VERDICTS) + ".", "",
          "<!-- SYNTHESIS: the lead session writes a short overview here from the sections below. -->", ""]
-    from .render import _esc
+    from .render import _esc, _href
     for topic in sorted(by_topic, key=lambda t: -len(by_topic[t])):
         rs = by_topic[topic]
         c = Counter(r["verdict"] for r in rs)
-        L += [f"## {topic.capitalize()} ({len(rs)})", "",
+        L += [f"## {_esc(topic.capitalize())} ({len(rs)})", "",
               f"{c['deep-dive']} deep-dive, {c['try']} try, {c['note']} note, {c['skip']} skip.", ""]
         subs = Counter(r.get("subtopic") for r in rs if r.get("subtopic"))
         if subs:
-            L += ["Recurring: " + ", ".join(f"{s} ({n})" for s, n in subs.most_common(6)) + ".", ""]
+            L += ["Recurring: " + ", ".join(f"{_esc(s)} ({n})" for s, n in subs.most_common(6)) + ".", ""]
         for r in sorted(rs, key=lambda r: VERDICTS.index(r["verdict"]), reverse=True):
             if r["verdict"] == "skip":
                 continue
             it = items[r["id"]]
-            L.append(f"- **{r['verdict']}** · {_esc(r['reason'])} ([{_esc(it['link_name'])}]({it['url']}) · "
-                     f"[post]({it['post_url']}))")
+            url = it["url"] if re.match(r"^https?://", str(it.get("url", ""))) else it["post_url"]
+            L.append(f"- **{r['verdict']}** · {_esc(r['reason'])} ([{_esc(it['link_name'])}]({_href(url)}) · "
+                     f"[post]({_href(it['post_url'])}))")
         L.append("")
     queue = []
     for r in rows:
@@ -526,11 +561,12 @@ def build_report(root: Path = Path("backlog")) -> tuple[str, list[dict]]:
             it = items[r["id"]]
             card = {k: v for k, v in r["card"].items() if k not in ("id", "flags")}
             host = it["link_name"]
+            url = it["url"] if re.match(r"^https?://", str(it.get("url", ""))) else it["post_url"]
             queue.append({"id": r["id"], **card, "flagged": bool(r["card"].get("flags")),
                           # a title from validated card text, never the raw post text
                           "title": (" ".join(card["what"].split()[:12]) + "…") if host == "X" else
                                    f"{host}: " + " ".join(card["what"].split()[:10]) + "…",
-                          "url": it["url"],
+                          "url": url,
                           "source_name": it["link_name"], "source": "x-bookmark",
                           "verdict": r["verdict"], "topic": r["topic"], "status": "queued"})
     from .cards import CONFIDENCE, EFFORTS

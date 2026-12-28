@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from .feedback import append_lines, load_lines, parse_digs, parse_ticks
-from .render import digest_title
+from .render import _esc, _href, digest_title
 
 DIGEST_LABEL = "digest"
 FAIL_LABEL = "digest-failure"
@@ -21,8 +21,8 @@ BODY_MAX = 65000
 
 
 def issue_day(issue: dict) -> str | None:
-    m = MARKER_RE.search(issue.get("body") or "")
-    return m.group(1) if m else None
+    matches = MARKER_RE.findall(issue.get("body") or "")
+    return matches[-1] if matches else None
 
 
 def _lookup(repo_root: Path, day: str) -> dict:
@@ -79,11 +79,35 @@ def dig_requests(issues: list[dict], repo_root: Path) -> list[dict]:
     return out
 
 
+def _same_repo_pr(pr: dict, repo: str) -> bool:
+    head = pr.get("head") or {}
+    head_repo = (head.get("repo") or {}).get("full_name") or ""
+    return bool(repo) and head_repo.lower() == repo.lower()
+
+
+def _clean_pr_title(title: str) -> str:
+    text = re.sub(r"<!--.*?-->", "", str(title or ""), flags=re.S)
+    text = text.replace("<!--", "").replace("-->", "")
+    text = re.sub(r"\s+", " ", text).strip()
+    return _esc(text)
+
+
 def _interests_note(gh) -> str:
-    prs = [p for p in gh.open_pulls() if p.get("head", {}).get("ref", "").startswith("claude/interests-")]
+    repo = getattr(gh, "repo", "") or ""
+    prs = [
+        p for p in gh.open_pulls()
+        if _same_repo_pr(p, repo)
+        and ((p.get("head") or {}).get("ref") or "").startswith("claude/interests-")
+        and re.match(r"^https?://", str(p.get("html_url", "")))
+    ]
     if not prs:
         return ""
-    links = ", ".join(f"[#{p['number']} {p['title']}]({p['html_url']})" for p in prs)
+    parts = []
+    for p in prs:
+        title = _clean_pr_title(p.get("title", ""))
+        label = f"#{p['number']} {title}".strip()
+        parts.append(f"[{label}]({_href(p['html_url'])})")
+    links = ", ".join(parts)
     return f"\n> 📝 Proposed `interests.md` changes are waiting for your review: {links}\n"
 
 

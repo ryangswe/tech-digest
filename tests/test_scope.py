@@ -87,6 +87,77 @@ class RunScopeTest(unittest.TestCase):
         (self.repo / "planted.py").write_text("x")
         self.assertEqual(check(self.repo, token), ["build/candidates.json", "tracked", "untracked"])
 
+    def test_digest_branch_blocks_forged_cards_json_and_build_inputs(self):
+        git(self.repo, "checkout", "-qb", "claude/digest-2026-12-24")
+        self.assertEqual(self.hook(self.repo / "build/picks.json"), 0)
+        self.assertEqual(self.hook(self.repo / "build/cards/0000000001.json"), 0)
+        for bad in ("build/cards.json", "build/candidates.json", "build/dig.json",
+                    "build/reads/items.json", "build/fetch-report.json"):
+            self.assertEqual(self.hook(self.repo / bad), 2, bad)
+
+    def test_tamper_check_catches_forged_cards_json_and_other_build_files(self):
+        (self.repo / "build/reads").mkdir(parents=True)
+        (self.repo / "build/reads/0000000001.md").write_text("page")
+        (self.repo / "backlog/raw").mkdir(parents=True)
+        (self.repo / "backlog/raw/items.json").write_text("{}")
+        token = snapshot(self.repo)
+        # Forging build/cards.json is caught
+        (self.repo / "build/cards.json").write_text('[{"id": "0000000001"}]')
+        self.assertIn("build/cards.json", check(self.repo, token))
+        (self.repo / "build/cards.json").unlink()
+        self.assertEqual(check(self.repo, token), [])
+        # Replacing build/cards.json with a directory is caught without crashing
+        (self.repo / "build/cards.json").mkdir()
+        self.assertIn("build/cards.json", check(self.repo, token))
+        (self.repo / "build/cards.json").rmdir()
+        # Modifying any other file under build/ outside build/cards/ is caught
+        (self.repo / "build/reads/0000000001.md").write_text("tampered")
+        self.assertTrue(check(self.repo, token))
+        (self.repo / "build/reads/0000000001.md").write_text("page")
+        # Modifying backlog/raw/ is caught
+        (self.repo / "backlog/raw/items.json").write_text('{"evil": 1}')
+        self.assertIn("backlog/raw", check(self.repo, token))
+
+    def test_retry_round_with_a_fresh_snapshot(self):
+        """prompts/daily.md step 6: `cards` writes build/cards.json between the two reader rounds."""
+        (self.repo / "build/cards").mkdir(parents=True)
+        first = snapshot(self.repo)
+        (self.repo / "build/cards/0000000001.json").write_text("{}")
+        self.assertEqual(check(self.repo, first), [])
+        (self.repo / "build/cards.json").write_text("[]")  # what the `cards` command writes
+        self.assertEqual(check(self.repo, first), ["build/cards.json"])  # so the old token is spent
+        second = snapshot(self.repo)
+        (self.repo / "build/cards/0000000001.json").write_text('{"fixed": 1}')
+        self.assertEqual(check(self.repo, second), [])
+        (self.repo / "build/cards.json").write_text('[{"id": "0000000001"}]')  # forged in round two
+        self.assertEqual(check(self.repo, second), ["build/cards.json"])
+
+    def test_daily_prompt_snapshots_again_before_every_retry(self):
+        prompt = (ROOT / "prompts/daily.md").read_text()
+        retry = prompt[prompt.index("If it refuses some cards"):prompt.index("7. **Render.**")]
+        snap, send, chk = (retry.index(x) for x in ("scope snapshot", "send the `reader`", "scope check <new token>"))
+        self.assertLess(snap, send)
+        self.assertLess(send, chk)
+        self.assertNotIn("scope check <token>", retry)
+
+    def test_daily_prompt_checks_scope_even_when_the_reader_failed(self):
+        prompt = (ROOT / "prompts/daily.md").read_text()
+        bullet = prompt[prompt.index("- **Step 6 fails**"):]
+        bullet = " ".join(bullet.split())
+        self.assertLess(bullet.index("run `scope check` with your latest token first"), bullet.index("--no-cards"))
+        self.assertIn("TAMPERING still stops the run", bullet)
+
+    def test_finder_files_are_not_tampering_but_a_link_is(self):
+        (self.repo / "build/reads").mkdir(parents=True)
+        (self.repo / "backlog/raw").mkdir(parents=True)
+        token = snapshot(self.repo)
+        for d in ("", "build", "build/reads", "backlog/raw"):
+            (self.repo / d / ".DS_Store").write_bytes(b"finder")
+        self.assertEqual(check(self.repo, token), [])
+        (self.repo / "build/.DS_Store").unlink()
+        (self.repo / "build/.DS_Store").symlink_to(self.repo / "techdigest/render.py")
+        self.assertEqual(check(self.repo, token), ["build/other"])
+
 
 if __name__ == "__main__":
     unittest.main()

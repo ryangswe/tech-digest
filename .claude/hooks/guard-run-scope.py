@@ -6,7 +6,7 @@ Scheduled runs and the bookmark triage work on dedicated branches, and their sub
 this hook is what stops an injected Write from replacing repository code, hooks or settings
 (which would then run with the session's shell and network):
 
-    claude/digest-*     build/**
+    claude/digest-*     build/picks.json, build/cards/**
     claude/interests-*  build/**, interests.md, profile.md
     claude/backlog-*    build/**, backlog/triage/**, backlog/queue.json, reports/**
 
@@ -21,7 +21,7 @@ import subprocess
 import sys
 
 SCOPES = {
-    "claude/digest-": ("build/",),
+    "claude/digest-": ("build/picks.json", "build/cards/"),
     "claude/interests-": ("build/", "interests.md", "profile.md"),
     "claude/backlog-": ("build/", "backlog/triage/", "backlog/queue.json", "reports/"),
 }

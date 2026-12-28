@@ -31,9 +31,10 @@ ID_COMMENT = re.compile(r"<!-- id:([0-9a-f]{10}) -->")
 
 
 class RenderError(ValueError):
-    def __init__(self, errors: list[str]):
+    def __init__(self, errors: list[str], about: str = "picks"):
         super().__init__("\n".join(errors))
         self.errors = errors
+        self.about = about  # which input was wrong: "picks" or "cards"
 
 
 def digest_title(day: str) -> str:
@@ -50,7 +51,9 @@ def _link_fields(c: dict) -> dict:
 
 
 def build_digest(picks: dict, candidates_doc: dict, report: dict | None = None,
-                 ranker: str = "claude", cards: list[dict] | None = None) -> dict:
+                 ranker: str = "claude", cards: list[dict] | None = None,
+                 dig_items: list[dict] | None = None,
+                 projects: list[str] | None = None) -> dict:
     errors = P.validate_picks(picks, candidates_doc)
     if errors:
         raise RenderError(errors)
@@ -69,10 +72,32 @@ def build_digest(picks: dict, candidates_doc: dict, report: dict | None = None,
             {"id": e["id"], **{f: e[f].strip() for f in fields[1:]}, **_link_fields(by_id[e["id"]])}
             for e in picks.get(section, [])
         ]
-    cards = cards or []
+    cards = [] if cards is None else cards
     cerrs = validate_cards_structure(cards)
+    if not cerrs:
+        dig_by_id = {it["id"]: it for it in (dig_items or []) if isinstance(it, dict) and "id" in it}
+        card_sources = {**by_id, **dig_by_id}
+        for c in cards:
+            cid = c["id"]
+            src = card_sources.get(cid)
+            if src is None:
+                cerrs.append(f"card {cid}: id is not in candidates or dig requests")
+                continue
+            expected_source_name = src.get("link_name") or src.get("source_name", "")
+            if c.get("url") != src.get("url"):
+                cerrs.append(f"card {cid}: url does not match fetched item")
+            if c.get("title") != src.get("title", ""):
+                cerrs.append(f"card {cid}: title does not match fetched item")
+            if c.get("source_name") != expected_source_name:
+                cerrs.append(f"card {cid}: source_name does not match fetched item")
+            if c.get("source", "") != src.get("source", ""):
+                cerrs.append(f"card {cid}: source does not match fetched item")
+            if bool(c.get("asked", False)) != (cid in dig_by_id):
+                cerrs.append(f"card {cid}: asked does not match dig requests")
+            if projects is not None and any(f not in projects for f in c["fits"]):
+                cerrs.append(f"card {cid}: fits must match profile.md projects")
     if cerrs:
-        raise RenderError(cerrs)
+        raise RenderError(cerrs, about="cards")
     out["cards"] = sorted(cards, key=card_rank)[:CARDS_MAX]
     out["stats"] = {
         "candidates": len(by_id),
@@ -125,7 +150,9 @@ def _esc(text: str) -> str:
 
 
 def _href(url: str) -> str:
-    return url.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+    return (url.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+            .replace("\n", "%0A").replace("\r", "%0D").replace("\t", "%09")
+            .replace("<", "%3C").replace(">", "%3E"))
 
 
 def _links(e: dict) -> str:

@@ -92,11 +92,33 @@ def _link_name(src: Source, item: Item) -> str:
     return src.name
 
 
+_RUN_FILES = {"cards": re.compile(r"[0-9a-f]{10}\.json"),
+              "reads": re.compile(r"[0-9a-f]{10}\.md|items\.json|index\.json")}
+
+
+def clear_last_run(out_dir: Path) -> None:
+    """Drop an earlier run's page texts and cards, so a reused checkout can't mix them into today's.
+    Acts only on a folder `fetch` has written before, and removes only files named the way
+    `dig-requests`, `read`, the reader and `cards` name them."""
+    if not (out_dir / "candidates.json").is_file():
+        return
+    for old in (out_dir / "cards.json", out_dir / "dig.json"):
+        if old.is_symlink() or old.is_file():
+            old.unlink()
+    for sub, name in _RUN_FILES.items():
+        folder = out_dir / sub
+        if folder.is_dir() and not folder.is_symlink():
+            for p in folder.iterdir():
+                if name.fullmatch(p.name) and (p.is_symlink() or p.is_file()):
+                    p.unlink()
+
+
 def run_fetch(cfg: Config, *, state_dir: Path, out_dir: Path, now: datetime | None = None,
               getter=None, log=print) -> dict:
     now = now or datetime.now(timezone.utc)
     today = local_now(cfg.timezone, now).date().isoformat()
     state_dir, out_dir = Path(state_dir), Path(out_dir)
+    clear_last_run(out_dir)
     seen = Seen.load(state_dir / "seen.json")
     sst = SourceState.load(state_dir / "sources.json")
     if getter is None:
