@@ -26,13 +26,13 @@ and writes `digest/YYYY-MM-DD.md`; a GitHub Action delivers it as an issue. The 
 
 - Tests: `python3 -m unittest discover -s tests`
 - Dry run, offline from fixtures: `python3 -m techdigest dry-run`
-- Workflow check: `python3 .claude/workflow/check.py`
+- Workflow check: `python3 .agent-workflow/check.py`
 - No install, typecheck or build step: standard library only, no pip.
 
 ## Working agreements
 
 - **Never change files on the default branch** (`main`/`master`). Branch first
-  (`git checkout -b <slug>`). `.claude/hooks/guard-default-branch.py` blocks edits, `git commit`
+  (`git checkout -b <slug>`). `.agent-workflow/hooks/guard-default-branch.py` blocks edits, `git commit`
   and pushes to it as a backstop, but does not judge other shell writes (`sed -i`, `>>`).
   Scheduled runs push to `claude/digest-YYYY-MM-DD` or `claude/interests-YYYY-MM-DD`; only the
   delivery Action writes `main`, and only `digest/` and `state/`.
@@ -84,5 +84,5 @@ and writes `digest/YYYY-MM-DD.md`; a GitHub Action delivers it as an issue. The 
 - Use the `Explore` agent (cheap, read-only) for searches that would mean reading across many files,
   or to fetch one section of a file too large to read whole. Read a file yourself when you know which one you need.
 
-<!-- Workflow kit (light). `workflow-kit sync` updates the managed files under .claude/; this file
-is the repository's own. -->
+<!-- Workflow kit (light). `workflow-kit sync` updates the managed files under .agent-workflow/ and
+.claude/; this file is the repository's own. -->

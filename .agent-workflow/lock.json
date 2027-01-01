@@ -1,0 +1,19 @@
+{
+  "excluded": [],
+  "files": {
+    ".agent-workflow/check.py": "c4d4428b557cfa84992553d715e606e60117d3b0f6058c1912fad2fb6beda02a",
+    ".agent-workflow/gc.py": "6c767e280538a78eb1435c0d7362a068e6a763a7c4b40fd84c82ca25044d2f21",
+    ".agent-workflow/hooks/guard-default-branch.py": "952bef51f86e6e6340ce3eac789220cb7a1c700a41d7765662e4a0a6e6b376ee",
+    ".agent-workflow/hooks/stop-checks.py": "b29b055b959fc25138f98009f046de41063980fb2dddf3e35ec4bf3dba9b1ce7",
+    ".agent-workflow/plant-break.py": "3059a32578dc07a658bff21221777fc7ab030bad27efeea0fade923464370a10",
+    ".agent-workflow/review-checklists.md": "daaac120c69b84549ea89b90bd38938283ae096a12eda5c19b5b07fd28e6958c",
+    ".claude/agents/explore.md": "3afae9856a116d7ec4074cbe093f082bb98877fee97cad04751104454cee18c7",
+    ".claude/agents/reviewer.md": "8241f996efafe29326fa6a7c9c52aa95952a3011ce9f48b7006d7f4f3ac6a90e",
+    ".claude/rules/unattended-agent-prs.md": "4c0ad5c8722175d3d2169501fa503df6c168ec4ac9e08c4719b5165071c46e4c",
+    ".claude/skills/checkpoint/SKILL.md": "9b706b171a8f3d113600c804a49057384db72f5fddd23fab6e0aef87b813d57a",
+    ".claude/skills/gc/SKILL.md": "e8a0e27e1e492fa08ef5b013ac11ad11916fc97b80e3a9897e1024b80f93825f",
+    ".claude/skills/handoff/SKILL.md": "83852660ade7b2e04a2428f8208528853471d8dec45da9061648aa31ae5eaa16"
+  },
+  "kit": "4a3c9e3 2026-12-25",
+  "level": "light"
+}
